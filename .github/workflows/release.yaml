@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -20,6 +20,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
       - uses: google-github-actions/release-please-action@v3
         with:
           token: ${{ secrets.GRAVITY_UI_BOT_GITHUB_TOKEN }}
