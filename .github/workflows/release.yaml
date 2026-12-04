@@ -4,15 +4,97 @@ on:
 
 name: Release
 
+permissions:
+  contents: read
+
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/release-please-action@v3
+        with:
+          token: ${{ secrets.GRAVITY_UI_BOT_GITHUB_TOKEN }}
+          release-type: node
+          package-name: '@gravity-ui/expresskit'
+          bump-minor-pre-major: true
+          changelog-types: >
+            [{"type":"feat","section":"Features","hidden":false},
+            {"type":"fix","section":"Bug Fixes","hidden":false},
+            {"type":"perf","section":"Performance Improvements","hidden":false}]
+
+  prepare:
+    needs: release
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check release publication
+        id: publication
+        run: node scripts/check-release-publication.mjs
+      - name: Pack release
+        if: steps.publication.outputs.publish == 'true'
+        run: |
+          npm ci
+          npm run prepublishOnly
+          mkdir "$RUNNER_TEMP/npm-package"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-package"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: steps.publication.outputs.publish == 'true'
+        with:
+          name: npm-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npm-package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.artifact-id != ''
     runs-on: ubuntu-latest
     environment: npm-publish
+    concurrency:
+      group: npm-publish
+      queue: max
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: gravity-ui/release-action@v2
+      - uses: actions/checkout@v5
         with:
-          github-token: ${{ secrets.GRAVITY_UI_BOT_GITHUB_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
           node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          path: ${{ runner.temp }}/npm-package
+      - name: Check release publication
+        id: publication
+        run: node scripts/check-release-publication.mjs "$RUNNER_TEMP"/npm-package/*.tgz
+      - name: Publish version
+        if: steps.publication.outputs.publish == 'true'
+        run: npm publish "$RUNNER_TEMP"/npm-package/*.tgz --ignore-scripts --tag latest --access public --registry https://registry.npmjs.org
